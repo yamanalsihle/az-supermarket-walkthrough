@@ -10,10 +10,15 @@ import {MeshoptDecoder} from 'three/addons/libs/meshopt_decoder.module.js';
 
 const $ = s => document.querySelector(s);
 const EYE = 1.6, RADIUS = 0.24, WALK = 1.5, RUN = 2.8;
-const touch = matchMedia('(pointer:coarse)').matches;
+// Touch device: coarse pointer, or (iPad in desktop mode) touch points without a hovering pointer.
+const touch = matchMedia('(pointer:coarse)').matches || (navigator.maxTouchPoints > 0 && !matchMedia('(hover:hover)').matches);
+const pause = () => new Promise(r => setTimeout(r, 30));   // let the page repaint (timers also run in a background tab)
 
-const renderer = new THREE.WebGLRenderer({antialias: true, powerPreference: 'high-performance'});
-renderer.setPixelRatio(Math.min(devicePixelRatio, touch ? 1.5 : 2));
+// Phones and tablets run a light profile: no post passes, cheaper shading on matte surfaces, fewer pixels.
+const query = new URLSearchParams(location.search);
+const lite = query.has('lite') ? query.get('lite') !== '0' : touch;
+const renderer = new THREE.WebGLRenderer({antialias: lite, powerPreference: 'high-performance'});
+renderer.setPixelRatio(Math.min(devicePixelRatio, lite ? 1.3 : 2));
 renderer.setSize(innerWidth, innerHeight);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.0;
@@ -54,6 +59,7 @@ function move(dx, dy) {
 
 // ---------- post: HDR target, bloom on the light sources, film tone curve, warm grade ----------
 const post = (() => {
+  if (lite) return null;
   if (!renderer.extensions.has('EXT_color_buffer_float') && !renderer.extensions.has('EXT_color_buffer_half_float')) return null;
   const target = (samples = 0) => new THREE.WebGLRenderTarget(2, 2, {type: THREE.HalfFloatType, samples, depthBuffer: samples > 0,
     minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter});
@@ -136,7 +142,7 @@ async function load() {
     bar.style.width = (90 * p).toFixed(0) + '%';
     note.textContent = p < 1 ? `تنزيل المحل… ${(e.loaded / 1e6).toFixed(0)} / ${(total / 1e6).toFixed(0)} MB` : 'تجهيز المحل…';
   }, fail));
-  note.textContent = 'تجهيز الخامات والإضاءة…'; await new Promise(requestAnimationFrame);
+  note.textContent = 'تجهيز الخامات والإضاءة…'; await pause();
   const K = (cfg.range ?? 4) * Math.PI;           // baked values are stored as lighting / range
   renderer.toneMappingExposure = cfg.exposure ?? 1; post?.configure(cfg.post);
   scene.environmentRotation.y = cfg.envYaw ?? Math.PI / 2;
@@ -154,7 +160,7 @@ async function load() {
 				float azD = min( min( azF.x, azF.y ), azF.z );
 				if ( azD > 0.0 && azD < 1000.0 ) reflectVec = normalize( vAzWorld + reflectVec * azD - ${v3(box.probe)} );
 			}`);
-  const spec = (cfg.specFromLight ?? 5).toFixed(3);
+  const spec = (cfg.specFromLight ?? 5).toFixed(3), g = cfg.post ?? {};
   const patched = new WeakSet();
   const patch = m => {
     if (patched.has(m)) return; patched.add(m);
@@ -170,14 +176,26 @@ iblIrradiance = vec3( 0.0 );
 #if defined( USE_LIGHTMAP ) && defined( RE_IndirectDiffuse ) && defined( RE_IndirectSpecular )
 radiance *= clamp( dot( lightMapTexel.rgb, vec3( 0.3333 ) ) * ${spec}, 0.12, 2.2 );
 #endif`);
+      if (lite) sh.fragmentShader = sh.fragmentShader.replace('#include <tonemapping_fragment>', `gl_FragColor.rgb *= ${v3(g.tint ?? [1, 1, 1])};
+#include <tonemapping_fragment>
+gl_FragColor.rgb = clamp( mix( vec3( dot( gl_FragColor.rgb, vec3( 0.2126, 0.7152, 0.0722 ) ) ), gl_FragColor.rgb, ${(g.saturation ?? 1).toFixed(3)} ), 0.0, 1.0 );
+gl_FragColor.rgb = mix( gl_FragColor.rgb, gl_FragColor.rgb * gl_FragColor.rgb * ( 3.0 - 2.0 * gl_FragColor.rgb ), ${(g.contrast ?? 0).toFixed(3)} );`);
     };
-    m.customProgramCacheKey = () => 'az-lm3';
+    m.customProgramCacheKey = () => lite ? 'az-lite' : 'az-lm3';
+  };
+  // Light profile: matte, non-metal surfaces do not need reflections, so they get the cheapest lit material.
+  const matte = new Map();
+  const simplify = m => {
+    if (!lite || m.transparent || m.metalness > 0.5 || m.roughness < 0.4) return m;
+    if (!matte.has(m)) matte.set(m, new THREE.MeshLambertMaterial({name: m.name, color: m.color, map: m.map, emissive: m.emissive,
+      emissiveMap: m.emissiveMap, emissiveIntensity: m.emissiveIntensity, side: m.side, alphaTest: m.alphaTest}));
+    return matte.get(m);
   };
   const maxAniso = renderer.capabilities.getMaxAnisotropy();
   let tris = 0;
   gltf.scene.traverse(o => {
     if (!o.isMesh) return;
-    const g = o.geometry; let m = o.material; tris += (g.index ? g.index.count : g.attributes.position.count) / 3;
+    const g = o.geometry; let m = o.material = simplify(o.material); tris += (g.index ? g.index.count : g.attributes.position.count) / 3;
     const file = lm[o.name] || lm[o.parent?.name];
     // glTF materials are shared between meshes, but each lightmapped mesh has its own atlas.
     if (file && g.attributes.uv1) { m = o.material = m.clone(); m.lightMap = lightmap(file); m.lightMapIntensity = K; }
@@ -197,7 +215,7 @@ radiance *= clamp( dot( lightMapTexel.rgb, vec3( 0.3333 ) ) * ${spec}, 0.12, 2.2
   buildPlaces(); initNav();
   const first = places[0];
   if (first) { state.x = state.tx = first.at[0]; state.y = state.ty = first.at[1]; state.yaw = yawTo(first.at, first.look); }
-  bar.style.width = '95%'; note.textContent = 'تجهيز العرض…'; await new Promise(requestAnimationFrame);
+  bar.style.width = '95%'; note.textContent = 'تجهيز العرض…'; await pause();
   camera.position.copy(toWorld(state.x, state.y)); camera.updateMatrixWorld();
   try { await renderer.compileAsync(scene, camera); } catch (e) { console.warn(e); }
   ready = true; bar.style.width = '100%'; note.textContent = 'جاهز'; $('#start').disabled = false;
@@ -496,6 +514,7 @@ function watchFrameRate(raw) {
   slowT += raw; slowN++;
   if (slowT < 1.5) return;
   const ms = slowT / slowN * 1000; slowT = slowN = 0;
+  if (query.has('fps')) { hint.textContent = `${Math.round(1000 / ms)} fps · ${dpr.toFixed(2)}x · ${lite ? 'lite' : 'full'}`; hint.hidden = false; hintGone = true; }
   if (ms > 27 && dpr > 0.75) { dpr = Math.max(0.75, dpr * 0.82); renderer.setPixelRatio(dpr); renderer.setSize(innerWidth, innerHeight); }
 }
 
