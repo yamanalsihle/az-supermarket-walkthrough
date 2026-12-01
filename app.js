@@ -29,7 +29,7 @@ const toWorld = (x, y, h = EYE) => new THREE.Vector3(x, h, -y);
 const state = {x: 2.7, y: 1.2, yaw: 0, pitch: -0.04, tx: 2.7, ty: 1.2, fly: null, started: false};
 // yaw 0 looks toward +y in plan (into the shop).
 
-let grid = null, places = [];
+let grid = null, places = [], ready = false;
 const fetchJSON = (u, fallback) => fetch(u, {cache: 'no-cache'}).then(r => r.ok ? r.json() : fallback).catch(() => fallback);
 
 function blocked(x, y) {
@@ -125,12 +125,18 @@ async function load() {
     fetchJSON('models/lightmaps.json', {}), fetchJSON('models/collision.json', null), fetchJSON('models/places.json', [])]);
   grid = col; places = pl;
   const texLoader = new THREE.TextureLoader(), maps = {};
+  // Phones get half-size lightmaps to save memory.
   const lightmap = file => maps[file] ??= (() => {
-    const t = texLoader.load('models/' + file); t.flipY = false; t.channel = 1; t.colorSpace = THREE.SRGBColorSpace; return t; })();
+    const t = texLoader.load((touch ? 'models/m/' : 'models/') + file); t.flipY = false; t.channel = 1; t.colorSpace = THREE.SRGBColorSpace; return t; })();
   const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
-  const gltf = await new Promise((ok, fail) => loader.load('models/shop.glb', ok,
-    e => { if (e.total) bar.style.width = (100 * e.loaded / e.total).toFixed(0) + '%'; }, fail));
   const cfg = await fetchJSON('models/view.json', {});
+  // The server may send the model compressed, so the reported total can be smaller than the real size.
+  const gltf = await new Promise((ok, fail) => loader.load('models/shop.glb', ok, e => {
+    const total = Math.max(e.total || 0, cfg.glbBytes || 0, e.loaded), p = Math.min(1, e.loaded / total);
+    bar.style.width = (90 * p).toFixed(0) + '%';
+    note.textContent = p < 1 ? `تنزيل المحل… ${(e.loaded / 1e6).toFixed(0)} / ${(total / 1e6).toFixed(0)} MB` : 'تجهيز المحل…';
+  }, fail));
+  note.textContent = 'تجهيز الخامات والإضاءة…'; await new Promise(requestAnimationFrame);
   const K = (cfg.range ?? 4) * Math.PI;           // baked values are stored as lighting / range
   renderer.toneMappingExposure = cfg.exposure ?? 1; post?.configure(cfg.post);
   scene.environmentRotation.y = cfg.envYaw ?? Math.PI / 2;
@@ -191,7 +197,10 @@ radiance *= clamp( dot( lightMapTexel.rgb, vec3( 0.3333 ) ) * ${spec}, 0.12, 2.2
   buildPlaces(); initNav();
   const first = places[0];
   if (first) { state.x = state.tx = first.at[0]; state.y = state.ty = first.at[1]; state.yaw = yawTo(first.at, first.look); }
-  bar.style.width = '100%'; note.textContent = 'جاهز'; $('#start').disabled = false;
+  bar.style.width = '95%'; note.textContent = 'تجهيز العرض…'; await new Promise(requestAnimationFrame);
+  camera.position.copy(toWorld(state.x, state.y)); camera.updateMatrixWorld();
+  try { await renderer.compileAsync(scene, camera); } catch (e) { console.warn(e); }
+  ready = true; bar.style.width = '100%'; note.textContent = 'جاهز'; $('#start').disabled = false;
 }
 const yawTo = (a, b) => Math.atan2(b[0] - a[0], b[1] - a[1]);
 
@@ -570,10 +579,16 @@ function tick() {
   camera.position.copy(toWorld(state.x, state.y));
   const cp = Math.cos(camPitch);
   camera.lookAt(state.x + Math.sin(camYaw) * cp, EYE + Math.sin(camPitch), -(state.y + Math.cos(camYaw) * cp));
+  if (!ready) { requestAnimationFrame(tick); return; }
   if (post?.enabled) post.render(); else { renderer.setRenderTarget(null); renderer.render(scene, camera); }
   drawMapFrame();
   requestAnimationFrame(tick);
 }
 
-load().catch(e => { note.textContent = 'تعذّر تحميل النموذج'; console.error(e); });
+// Anything that goes wrong is written on screen, so a visitor can report it from a phone.
+const report = msg => { const t = 'تعذّر العرض: ' + msg; if (state.started) { hint.textContent = t; hint.hidden = false; } else note.textContent = t; };
+addEventListener('error', e => report(e.message || 'خطأ غير معروف'));
+addEventListener('unhandledrejection', e => report(e.reason?.message || String(e.reason)));
+renderer.domElement.addEventListener('webglcontextlost', e => { e.preventDefault(); report('ذاكرة الجهاز ما كفّت. سكّر باقي التبويبات وجرّب مرة تانية.'); });
+load().catch(e => { report(e?.message || String(e)); console.error(e); });
 tick();
