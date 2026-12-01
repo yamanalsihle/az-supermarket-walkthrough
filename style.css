@@ -56,6 +56,6 @@ dialog{background:#1d1a17;color:var(--cream);border:1px solid var(--line);border
 dialog::backdrop{background:rgba(0,0,0,.6)}
 dialog h2{margin:0 0 .5em}dialog small{opacity:.6}
 #closeGuide{position:absolute;top:10px;inset-inline-end:10px;width:36px;height:36px;padding:0}
-@media (pointer:coarse){#hint{bottom:214px}}
-@media (pointer:coarse){*{backdrop-filter:none!important;-webkit-backdrop-filter:none!important}button{background:rgba(22,20,18,.82)}#mapcard{background:rgba(22,20,18,.9)}#stick{background:rgba(22,20,18,.5)}#mapwrap.big{background:rgba(10,8,7,.88)}}
+@media (pointer:coarse),(any-pointer:coarse){#hint{bottom:214px}}
+@media (pointer:coarse),(any-pointer:coarse){*{backdrop-filter:none!important;-webkit-backdrop-filter:none!important}button{background:rgba(22,20,18,.82)}#mapcard{background:rgba(22,20,18,.9)}#stick{background:rgba(22,20,18,.5)}#mapwrap.big{background:rgba(10,8,7,.88)}}
 #ver{position:absolute;bottom:10px;inset-inline:0;text-align:center;font-size:11px;opacity:.4}

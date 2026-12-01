@@ -10,8 +10,8 @@ import {MeshoptDecoder} from 'three/addons/libs/meshopt_decoder.module.js';
 
 const $ = s => document.querySelector(s);
 const EYE = 1.6, RADIUS = 0.24, WALK = 1.5, RUN = 2.8;
-// Touch device: coarse pointer, or (iPad in desktop mode) touch points without a hovering pointer.
-const touch = matchMedia('(pointer:coarse)').matches || (navigator.maxTouchPoints > 0 && !matchMedia('(hover:hover)').matches);
+// Touch device: any touch screen, including an iPad with a keyboard / trackpad attached (its main pointer is then 'fine').
+const touch = matchMedia('(pointer:coarse)').matches || navigator.maxTouchPoints > 0;
 const pause = () => new Promise(r => setTimeout(r, 30));   // let the page repaint (timers also run in a background tab)
 
 // Phones and tablets run a light profile: no post passes, cheaper shading on matte surfaces, fewer pixels.
